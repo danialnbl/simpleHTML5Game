@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <title>Mini Hotel Multiplayer</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="join-screen">
+    <div class="join-card">
+      <h1>Mini Hotel</h1>
+      <p>Choose your username to enter the room.</p>
+
+      <input id="usernameInput" type="text" placeholder="Enter username" maxlength="16" />
+      <button id="joinBtn">Join Hotel</button>
+    </div>
+  </div>
+
+  <div id="game-wrapper" class="hidden">
+  <canvas id="game" width="900" height="600"></canvas>
+
+  <div id="room-panel">
+    <h3>Room Users</h3>
+    <p id="onlineCount">Online: 0</p>
+    <ul id="userList"></ul>
+  </div>
+
+  <div id="ui">
+    <input id="chatInput" type="text" placeholder="Type message..." maxlength="80" />
+    <button id="sendBtn">Send</button>
+  </div>
+</div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="game.js"></script>
+</body>
+</html>
