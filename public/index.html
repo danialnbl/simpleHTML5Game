@@ -9,27 +9,44 @@
   <div id="join-screen">
     <div class="join-card">
       <h1>Mini Hotel</h1>
-      <p>Choose your username to enter the room.</p>
+      <p>Choose your username to enter the hotel.</p>
 
       <input id="usernameInput" type="text" placeholder="Enter username" maxlength="16" />
       <button id="joinBtn">Join Hotel</button>
     </div>
   </div>
 
+  <div id="lobby-screen" class="hidden">
+    <div class="lobby-card">
+      <h1>Hotel Lobby</h1>
+      <p>Create a room or join an existing one.</p>
+
+      <div class="create-room-row">
+        <input id="roomNameInput" type="text" placeholder="Room name" maxlength="24" />
+        <button id="createRoomBtn">Create Room</button>
+      </div>
+
+      <h3>Available Rooms</h3>
+      <div id="roomList"></div>
+    </div>
+  </div>
+
   <div id="game-wrapper" class="hidden">
-  <canvas id="game" width="900" height="600"></canvas>
+    <canvas id="game" width="900" height="600"></canvas>
 
-  <div id="room-panel">
-    <h3>Room Users</h3>
-    <p id="onlineCount">Online: 0</p>
-    <ul id="userList"></ul>
-  </div>
+    <button id="leaveRoomBtn">Leave Room</button>
 
-  <div id="ui">
-    <input id="chatInput" type="text" placeholder="Type message..." maxlength="80" />
-    <button id="sendBtn">Send</button>
+    <div id="room-panel">
+      <h3 id="currentRoomName">Room Users</h3>
+      <p id="onlineCount">Online: 0</p>
+      <ul id="userList"></ul>
+    </div>
+
+    <div id="ui">
+      <input id="chatInput" type="text" placeholder="Type message..." maxlength="80" />
+      <button id="sendBtn">Send</button>
+    </div>
   </div>
-</div>
 
   <script src="/socket.io/socket.io.js"></script>
   <script src="game.js"></script>

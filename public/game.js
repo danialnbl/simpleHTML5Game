@@ -1,6 +1,7 @@
 const socket = io();
 
 let hasJoined = false;
+let currentRoomId = null;
 
 const canvas = document.getElementById("game");
 const ctx = canvas.getContext("2d");
@@ -24,8 +25,9 @@ function preparePlayer(player) {
     screenY: pos.y,
     targetX: player.targetX ?? player.x,
     targetY: player.targetY ?? player.y,
-    path: player.path ?? [],
-    moving: false
+    path: [],
+    currentMove: null,
+    stepDuration: 200
   };
 }
 
@@ -179,35 +181,47 @@ function isBlocked(x, y) {
   return furniture.some(item => item.x === x && item.y === y);
 }
 
-function updatePlayers() {
+function updatePlayers(deltaTime) {
   Object.values(players).forEach((player) => {
     if (!player.path || player.path.length === 0) return;
 
-    const nextTile = player.path[0];
-    const targetPos = isoToScreen(nextTile.x, nextTile.y);
+    if (!player.currentMove) {
+      const nextTile = player.path[0];
 
-    const dx = targetPos.x - player.screenX;
-    const dy = targetPos.y - player.screenY;
+      player.currentMove = {
+        fromX: player.screenX,
+        fromY: player.screenY,
+        toTileX: nextTile.x,
+        toTileY: nextTile.y,
+        toX: isoToScreen(nextTile.x, nextTile.y).x,
+        toY: isoToScreen(nextTile.x, nextTile.y).y,
+        elapsed: 0,
+        duration: player.stepDuration || 220
+      };
+    }
 
-    const distance = Math.sqrt(dx * dx + dy * dy);
-    const speed = 4;
+    const move = player.currentMove;
 
-    if (distance < speed) {
-      player.screenX = targetPos.x;
-      player.screenY = targetPos.y;
-      player.x = nextTile.x;
-      player.y = nextTile.y;
+    move.elapsed += deltaTime;
+
+    const t = Math.min(move.elapsed / move.duration, 1);
+
+    // Smooth easing
+    const eased = t < 0.5
+      ? 2 * t * t
+      : 1 - Math.pow(-2 * t + 2, 2) / 2;
+
+    player.screenX = move.fromX + (move.toX - move.fromX) * eased;
+    player.screenY = move.fromY + (move.toY - move.fromY) * eased;
+
+    if (t >= 1) {
+      player.x = move.toTileX;
+      player.y = move.toTileY;
+      player.screenX = move.toX;
+      player.screenY = move.toY;
+
       player.path.shift();
-
-      if (player.id === socket.id) {
-        socket.emit("stepComplete", {
-          x: player.x,
-          y: player.y
-        });
-      }
-    } else {
-      player.screenX += (dx / distance) * speed;
-      player.screenY += (dy / distance) * speed;
+      player.currentMove = null;
     }
   });
 }
@@ -249,15 +263,23 @@ function updateUserList() {
   });
 }
 
-function gameLoop() {
-  updatePlayers();
+let lastTime = performance.now();
+
+function gameLoop(currentTime) {
+  const deltaTime = currentTime - lastTime;
+  lastTime = currentTime;
+
+  updatePlayers(deltaTime);
   draw();
+
   requestAnimationFrame(gameLoop);
 }
 
+requestAnimationFrame(gameLoop)
+
 canvas.addEventListener("click", (event) => {
 
-  if (!hasJoined) return;
+  if (!hasJoined || !currentRoomId) return;
 
   const rect = canvas.getBoundingClientRect();
   const mouseX = event.clientX - rect.left;
@@ -280,9 +302,18 @@ canvas.addEventListener("click", (event) => {
 });
 
 const joinScreen = document.getElementById("join-screen");
+const lobbyScreen = document.getElementById("lobby-screen");
 const gameWrapper = document.getElementById("game-wrapper");
+
 const usernameInput = document.getElementById("usernameInput");
 const joinBtn = document.getElementById("joinBtn");
+
+const roomNameInput = document.getElementById("roomNameInput");
+const createRoomBtn = document.getElementById("createRoomBtn");
+const roomList = document.getElementById("roomList");
+
+const leaveRoomBtn = document.getElementById("leaveRoomBtn");
+const currentRoomName = document.getElementById("currentRoomName");
 
 joinBtn.addEventListener("click", joinGame);
 
@@ -299,12 +330,35 @@ function joinGame() {
   }
 
   socket.emit("joinGame", username);
-
-  joinScreen.classList.add("hidden");
-  gameWrapper.classList.remove("hidden");
-
-  hasJoined = true;
 }
+
+joinBtn.addEventListener("click", joinGame);
+
+usernameInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") joinGame();
+});
+
+createRoomBtn.addEventListener("click", () => {
+  const roomName = roomNameInput.value.trim();
+
+  if (!roomName) {
+    alert("Please enter a room name.");
+    return;
+  }
+
+  socket.emit("createRoom", roomName);
+  roomNameInput.value = "";
+});
+
+roomNameInput.addEventListener("keydown", (e) => {
+  if (e.key === "Enter") {
+    createRoomBtn.click();
+  }
+});
+
+leaveRoomBtn.addEventListener("click", () => {
+  socket.emit("leaveRoom");
+});
 
 document.getElementById("sendBtn").addEventListener("click", sendChat);
 
@@ -314,7 +368,7 @@ document.getElementById("chatInput").addEventListener("keydown", (e) => {
 
 function sendChat() {
 
-  if (!hasJoined) return;
+  if (!hasJoined || !currentRoomId) return;
 
   const input = document.getElementById("chatInput");
   const text = input.value.trim();
@@ -326,12 +380,83 @@ function sendChat() {
   input.value = "";
 }
 
-socket.on("currentPlayers", (serverPlayers) => {
-  Object.keys(serverPlayers).forEach((id) => {
-    players[id] = preparePlayer(serverPlayers[id]);
+function renderRoomList(rooms) {
+  roomList.innerHTML = "";
+
+  rooms.forEach((room) => {
+    const item = document.createElement("div");
+    item.className = "room-item";
+
+    item.innerHTML = `
+      <div>
+        <strong>${escapeHtml(room.name)}</strong><br>
+        <small>Owner: ${escapeHtml(room.owner)} • Online: ${room.online}</small>
+      </div>
+      <button data-room-id="${room.id}">Join</button>
+    `;
+
+    const button = item.querySelector("button");
+    button.addEventListener("click", () => {
+      socket.emit("joinRoom", room.id);
+    });
+
+    roomList.appendChild(item);
+  });
+}
+
+function escapeHtml(text) {
+  return String(text).replace(/[&<>"']/g, (char) => {
+    return {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#039;"
+    }[char];
+  });
+}
+
+socket.on("enteredRoom", (data) => {
+  currentRoomId = data.roomId;
+
+  Object.keys(players).forEach((id) => {
+    delete players[id];
+  });
+
+  Object.keys(data.players).forEach((id) => {
+    players[id] = preparePlayer(data.players[id]);
+  });
+
+  currentRoomName.textContent = data.roomName;
+
+  updateUserList();
+
+  lobbyScreen.classList.add("hidden");
+  gameWrapper.classList.remove("hidden");
+});
+
+socket.on("joinedGame", () => {
+  hasJoined = true;
+
+  joinScreen.classList.add("hidden");
+  lobbyScreen.classList.remove("hidden");
+});
+
+socket.on("roomList", (rooms) => {
+  renderRoomList(rooms);
+});
+
+socket.on("leftRoom", () => {
+  currentRoomId = null;
+
+  Object.keys(players).forEach((id) => {
+    delete players[id];
   });
 
   updateUserList();
+
+  gameWrapper.classList.add("hidden");
+  lobbyScreen.classList.remove("hidden");
 });
 
 socket.on("playerJoined", (player) => {
@@ -342,7 +467,54 @@ socket.on("playerJoined", (player) => {
 socket.on("playerPath", (data) => {
   if (!players[data.id]) return;
 
-  players[data.id].path = data.path;
+  const player = players[data.id];
+
+  if (document.hidden) {
+    const lastStep = data.path[data.path.length - 1];
+    const pos = isoToScreen(lastStep.x, lastStep.y);
+
+    player.x = lastStep.x;
+    player.y = lastStep.y;
+    player.screenX = pos.x;
+    player.screenY = pos.y;
+    player.path = [];
+    player.currentMove = null;
+    return;
+  }
+
+  player.path = data.path.map(step => ({
+    x: step.x,
+    y: step.y
+  }));
+
+  player.stepDuration = data.stepDuration || 200;
+  player.currentMove = null;
+});
+
+socket.on("roomState", (data) => {
+  if (!currentRoomId || data.roomId !== currentRoomId) return;
+
+  Object.keys(players).forEach((id) => {
+    delete players[id];
+  });
+
+  Object.keys(data.players).forEach((id) => {
+    const serverPlayer = data.players[id];
+
+    players[id] = preparePlayer(serverPlayer);
+
+    applyMovementState(players[id], serverPlayer, data.serverTime);
+  });
+
+  currentRoomName.textContent = data.roomName;
+
+  updateUserList();
+});
+
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && currentRoomId) {
+    socket.emit("requestRoomState");
+  }
 });
 
 socket.on("chatMessage", (data) => {
@@ -372,4 +544,63 @@ function shadeColor(color, percent) {
   ).toString(16).slice(1);
 }
 
-gameLoop();
+function applyMovementState(player, serverPlayer, serverTime) {
+  if (!serverPlayer.movement) return;
+
+  const movement = serverPlayer.movement;
+  const elapsed = serverTime - movement.startedAt;
+  const stepDuration = movement.stepDuration || 200;
+
+  if (elapsed >= movement.totalDuration) {
+    const lastStep = movement.path[movement.path.length - 1];
+    const pos = isoToScreen(lastStep.x, lastStep.y);
+
+    player.x = lastStep.x;
+    player.y = lastStep.y;
+    player.screenX = pos.x;
+    player.screenY = pos.y;
+    player.path = [];
+    player.currentMove = null;
+    return;
+  }
+
+  const completedSteps = Math.floor(elapsed / stepDuration);
+  const stepProgress = (elapsed % stepDuration) / stepDuration;
+
+  const remainingPath = movement.path.slice(completedSteps);
+
+  let fromTile;
+
+  if (completedSteps === 0) {
+    fromTile = {
+      x: serverPlayer.x,
+      y: serverPlayer.y
+    };
+  } else {
+    fromTile = movement.path[completedSteps - 1];
+  }
+
+  const nextTile = movement.path[completedSteps];
+
+  const fromPos = isoToScreen(fromTile.x, fromTile.y);
+  const toPos = isoToScreen(nextTile.x, nextTile.y);
+
+  player.x = fromTile.x;
+  player.y = fromTile.y;
+  player.screenX = fromPos.x + (toPos.x - fromPos.x) * stepProgress;
+  player.screenY = fromPos.y + (toPos.y - fromPos.y) * stepProgress;
+
+  player.path = remainingPath;
+  player.currentMove = {
+    fromX: player.screenX,
+    fromY: player.screenY,
+    toTileX: nextTile.x,
+    toTileY: nextTile.y,
+    toX: toPos.x,
+    toY: toPos.y,
+    elapsed: stepProgress * stepDuration,
+    duration: stepDuration
+  };
+
+  player.stepDuration = stepDuration;
+}
